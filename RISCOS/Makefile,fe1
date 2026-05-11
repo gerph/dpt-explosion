@@ -1,0 +1,34 @@
+#!/usr/bin/env riscos-amu -f
+# Makefile for Explosion
+#
+
+#
+# Program specific options:
+#
+COMPONENT  = Explosion
+
+# Specifies additional targets for startup
+#INITTARGET = inittarget
+
+# Specifies additional targets for clean
+#CLEANTARGET = cleantarget
+
+# Files to export as part of export_hdr or export_libs.
+# The project is a command-only port, so there are no exported headers or
+# libraries.
+EXPORTS    =
+
+# Comma-separated list of paths to use for includes, such as:
+#	C:LibName.
+INCLUDES   =
+
+# Space separated list of defines to set, eg -DDEBUG
+CDEFINES   =
+
+# Objects to build, using the format o.<name> (will be varied for build type)
+OBJS       =
+
+include LibExport
+
+#---------------------------------------------------------------------------
+# Dynamic dependencies:

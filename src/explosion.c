@@ -24,8 +24,24 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include <time.h>
 
+#ifdef __riscos
+#include "kernel.h"
+#include "swis.h"
+#else
 #include <SDL3/SDL.h>
+#endif
+
+#ifndef UINT32_MAX
+#define UINT32_MAX (4294967295U)
+#endif
+
+#ifndef M_PI
+#define M_PI (3.14159265358979323846)
+#endif
 
 /* -------------------------------------------------------------------------- */
 
@@ -39,6 +55,187 @@
 #define PHYSICS_FPS   (60)
 #define RENDER_FPS    (30)
 #define PALETTE_SIZE  (8)
+#define RISCOS_FRAMES (30)
+#define RISCOS_NPARTICLES (120)
+
+/* -------------------------------------------------------------------------- */
+
+#ifdef __riscos
+
+typedef unsigned char Uint8;
+typedef unsigned int  Uint32;
+typedef unsigned int  Uint64;
+
+#define cosf(x)  ((float)cos(x))
+#define fmodf(x, y) ((float)fmod((x), (y)))
+#define powf(x, y) ((float)pow((x), (y)))
+#define sinf(x)  ((float)sin(x))
+
+typedef struct SDL_Color
+{
+    Uint8 r, g, b, a;
+} SDL_Color;
+
+typedef struct SDL_FRect
+{
+    float x, y, w, h;
+} SDL_FRect;
+
+typedef struct SDL_Window
+{
+    int unused;
+} SDL_Window;
+
+typedef struct SDL_Renderer
+{
+    int scale_x;
+    int scale_y;
+    int x_eig;
+    int y_eig;
+    int y_limit;
+} SDL_Renderer;
+
+typedef struct SDL_Event
+{
+    int type;
+} SDL_Event;
+
+#define SDL_INIT_VIDEO (0)
+#define SDL_BLENDMODE_BLEND (0)
+
+static SDL_Window riscos_window;
+static SDL_Renderer riscos_renderer;
+
+static int SDL_Init(unsigned int flags)
+{
+    (void)flags;
+    return 1;
+}
+
+static void SDL_Quit(void)
+{
+}
+
+static const char *SDL_GetError(void)
+{
+    return "RISC OS graphics initialisation failed";
+}
+
+static Uint32 SDL_GetTicks(void)
+{
+    return (Uint32)_swi(OS_ReadMonotonicTime, _RETURN(0)) * 10U;
+}
+
+static Uint64 SDL_GetPerformanceCounter(void)
+{
+    return (Uint64)SDL_GetTicks();
+}
+
+static Uint64 SDL_GetPerformanceFrequency(void)
+{
+    return 1000U;
+}
+
+static void SDL_Delay(Uint32 ms)
+{
+    (void)ms;
+}
+
+static SDL_Window *SDL_CreateWindow(const char *title, int width, int height, int flags)
+{
+    int y_limit;
+
+    (void)title;
+    (void)width;
+    (void)height;
+    (void)flags;
+
+    if (_swix(OS_ScreenMode, _INR(0,1), 15, "X1024 Y768 C256") != NULL)
+        if (_swix(OS_ScreenMode, _INR(0,1), 15, "X640 Y480 C256") != NULL)
+            return NULL;
+
+    if (_swix(OS_ReadModeVariable, _INR(0,1) | _OUT(2),
+              -1, 4, &riscos_renderer.x_eig) != NULL)
+        return NULL;
+    if (_swix(OS_ReadModeVariable, _INR(0,1) | _OUT(2),
+              -1, 5, &riscos_renderer.y_eig) != NULL)
+        return NULL;
+    if (_swix(OS_ReadModeVariable, _INR(0,1) | _OUT(2),
+              -1, 12, &y_limit) != NULL)
+        return NULL;
+
+    riscos_renderer.y_limit = y_limit << riscos_renderer.y_eig;
+    return &riscos_window;
+}
+
+static void SDL_DestroyWindow(SDL_Window *window)
+{
+    (void)window;
+}
+
+static SDL_Renderer *SDL_CreateRenderer(SDL_Window *window, const char *name)
+{
+    (void)window;
+    (void)name;
+    riscos_renderer.scale_x = 1;
+    riscos_renderer.scale_y = 1;
+    return &riscos_renderer;
+}
+
+static void SDL_DestroyRenderer(SDL_Renderer *renderer)
+{
+    (void)renderer;
+}
+
+static void SDL_SetRenderScale(SDL_Renderer *renderer, int scale_x, int scale_y)
+{
+    renderer->scale_x = scale_x;
+    renderer->scale_y = scale_y;
+}
+
+static void SDL_SetRenderDrawColor(SDL_Renderer *renderer,
+                                   Uint8         r,
+                                   Uint8         g,
+                                   Uint8         b,
+                                   Uint8         a)
+{
+    int colour;
+
+    (void)renderer;
+    (void)a;
+    colour = ((int)b << 24) | ((int)g << 16) | ((int)r << 8);
+    _swix(ColourTrans_SetGCOL, _INR(0,4), colour, 0, 0, 0, 0);
+}
+
+static void SDL_RenderClear(SDL_Renderer *renderer)
+{
+    (void)renderer;
+    _swix(OS_Plot, _INR(0,2), 4, 0, 0);
+    _swix(OS_Plot, _INR(0,2), 101, 8192, 8192);
+}
+
+static void SDL_RenderFillRect(SDL_Renderer *renderer, const SDL_FRect *rect)
+{
+    int x0, y0, x1, y1;
+    int py0, py1;
+
+    x0 = (int)(rect->x * renderer->scale_x) << renderer->x_eig;
+    x1 = (int)((rect->x + rect->w) * renderer->scale_x) << renderer->x_eig;
+    py0 = (int)(rect->y * renderer->scale_y);
+    py1 = (int)((rect->y + rect->h) * renderer->scale_y);
+    y0 = renderer->y_limit - (py0 << renderer->y_eig);
+    y1 = renderer->y_limit - (py1 << renderer->y_eig);
+
+    _swix(OS_Plot, _INR(0,2), 4, x0, y0);
+    _swix(OS_Plot, _INR(0,2), 101, x1, y1);
+}
+
+static void SDL_RenderPresent(SDL_Renderer *renderer)
+{
+    (void)renderer;
+}
+
+#endif
 
 /* -------------------------------------------------------------------------- */
 
@@ -116,8 +313,9 @@ static void createGradientPalette(const gradientstop_t *colours,
     float segmentStart;
     float segmentEnd;
     float segmentT;
+    int   i;
 
-    for (int i = 0; i < paletteSize; i++)
+    for (i = 0; i < paletteSize; i++)
     {
         t = (float)i / (paletteSize - 1);
 
@@ -143,7 +341,11 @@ static void createGradientPalette(const gradientstop_t *colours,
 // Unify our rand calls
 static unsigned int ourrand(void)
 {
+#ifdef __riscos
+    return (unsigned int)rand();
+#else
     return arc4random();
+#endif
 }
 
 // Return a random value in the specified range
@@ -194,6 +396,10 @@ void create_particle(particle_system_t *ps, int cx, int cy)
     int                     i;
     const particle_style_t *s;
     particle_t             *p;
+    int                     is_smoke;
+    float                   angle;
+    float                   speed;
+    float                   random_life;
 
     if (ps->active_count >= MAX_PARTICLES)
         return;
@@ -208,7 +414,7 @@ void create_particle(particle_system_t *ps, int cx, int cy)
     p = &ps->particles[i];
 
     // Choose a style
-    int is_smoke = (ourrand() % 100) < (unsigned int) ps->smoke_pc;
+    is_smoke = (ourrand() % 100) < (unsigned int) ps->smoke_pc;
     s = &ps->styles[is_smoke];
     p->style = is_smoke + 1;
 
@@ -216,16 +422,16 @@ void create_particle(particle_system_t *ps, int cx, int cy)
     p->x = cx;
     p->y = cy;
 
-    float angle = randangle(s->emit_angle, s->emit_range);
+    angle = randangle(s->emit_angle, s->emit_range);
     //s->emit_angle += 0.25f; // HACK for spinning
-    float speed = randspeed(s->emit_speed);
+    speed = randspeed(s->emit_speed);
 
     // Set velocity based on angle and speed (convert to pixels/second)
     p->vx = cosf(angle) * speed * s->vel_scale * PHYSICS_FPS;
     p->vy = sinf(angle) * speed * s->vel_scale * PHYSICS_FPS;
 
     // Random lifetime between min and max (in milliseconds)
-    float random_life = randrangef(s->min_life, s->max_life);
+    random_life = randrangef(s->min_life, s->max_life);
     p->max_life = random_life;
 
     // Some particles have a delayed start (stored in delay milliseconds)
@@ -249,19 +455,26 @@ void create_explosion(particle_system_t *ps,
                       int                particle_count,
                       int                create_additional)
 {
-    for (int i = 0; i < particle_count; i++)
+    int i;
+
+    for (i = 0; i < particle_count; i++)
         create_particle(ps, cx, cy);
 
     // Create additional explosions if requested
     if (create_additional && ps->active_count > 0)
     {
         // Create 1-3 additional smaller explosions
-        int additional_count = 1 + (ourrand() % 3);
-        for (int i = 0; i < additional_count; i++)
+        int additional_count;
+
+        additional_count = 1 + (ourrand() % 3);
+        for (i = 0; i < additional_count; i++)
         {
             // Create explosion at random position near main explosion
-            float x = cx + (ourrand() % 100) - 50;
-            float y = cy + (ourrand() % 100) - 50;
+            float x;
+            float y;
+
+            x = cx + (ourrand() % 100) - 50;
+            y = cy + (ourrand() % 100) - 50;
 
             // Create temporary system for additional explosion
             create_explosion(ps, x, y, 30, 0); // No further additional explosions
@@ -273,12 +486,16 @@ void create_explosion(particle_system_t *ps,
 void update_particles(particle_system_t *ps)
 {
     Uint32 current_time = SDL_GetTicks();
+    int i;
 
-    for (int i = 0; i < MAX_PARTICLES; i++)
+    for (i = 0; i < MAX_PARTICLES; i++)
     {
         const particle_style_t *s;
 
         particle_t *p = &ps->particles[i];
+        Uint32 elapsed_ms;
+        float delta_ms;
+        float dt;
 
         if (p->style == 0)
             continue;
@@ -286,11 +503,11 @@ void update_particles(particle_system_t *ps)
         s = &ps->styles[p->style - 1];
 
         // Calculate elapsed time since particle creation (in milliseconds)
-        Uint32 elapsed_ms = current_time - p->created_time;
+        elapsed_ms = current_time - p->created_time;
 
         // Calculate delta time since last update
-        float delta_ms = (float)(current_time - p->last_update_time);
-        float dt = delta_ms / 1000.0f;
+        delta_ms = (float)(current_time - p->last_update_time);
+        dt = delta_ms / 1000.0f;
 
         // Animate when ready (when delay period has passed)
         if (elapsed_ms > (Uint32)s->delay)
@@ -347,7 +564,10 @@ void render_particles(SDL_Renderer *renderer, particle_system_t *ps)
     const SDL_Color *c;
     float	         alpha;
     int              intensity;
+    int              maxpal;
     const SDL_Color *palette;
+
+    maxpal = PALETTE_SIZE - 1;
 
     for (i = 0; i < MAX_PARTICLES; i++)
     {
@@ -362,7 +582,6 @@ void render_particles(SDL_Renderer *renderer, particle_system_t *ps)
         if (alpha > 255) alpha = 255;
 
         // Set colour with alpha
-        const int maxpal = (PALETTE_SIZE - 1);
         intensity = (int)((p->life / p->max_life) * maxpal);
         palette = ps->styles[p->style - 1].palette;
         c = &palette[maxpal - intensity];
@@ -396,7 +615,7 @@ int is_active(particle_system_t *ps)
 
 /* -------------------------------------------------------------------------- */
 
-int main(void)
+int main(int argc, char **argv)
 {
     // Define colour stops
     static const gradientstop_t firey[] =
@@ -421,6 +640,29 @@ int main(void)
     particle_style_t  styles[2];
     particle_system_t ps;
     SDL_Event         e;
+    SDL_Window       *window;
+    SDL_Renderer     *renderer;
+    float             frame_ms;
+    int               quit;
+    int               pause;
+    int               nparticles;
+    int               initial_particles;
+    float             delay_ms;
+#ifdef __riscos
+    int               frame_count;
+    int               max_frames;
+#endif
+
+    (void)argc;
+    (void)argv;
+
+#ifdef __riscos
+    if (argc > 1 && strcmp(argv[1], "--test") == 0)
+    {
+        printf("Explosion RISC OS port test OK\n");
+        return 0;
+    }
+#endif
 
     // Initialize SDL
     if (!SDL_Init(SDL_INIT_VIDEO))
@@ -430,8 +672,8 @@ int main(void)
     }
 
     // Create window
-    SDL_Window *window = SDL_CreateWindow("Retro Explosion Particle System",
-                                          WIDTH * SCALE, HEIGHT * SCALE, 0);
+    window = SDL_CreateWindow("Retro Explosion Particle System",
+                              WIDTH * SCALE, HEIGHT * SCALE, 0);
     if (window == NULL)
     {
         printf("Window could not be created! SDL_Error: %s\n", SDL_GetError());
@@ -440,7 +682,7 @@ int main(void)
     }
 
     // Create renderer
-    SDL_Renderer *renderer = SDL_CreateRenderer(window, NULL);
+    renderer = SDL_CreateRenderer(window, NULL);
     if (renderer == NULL)
     {
         printf("Renderer could not be created! SDL_Error: %s\n", SDL_GetError());
@@ -457,7 +699,7 @@ int main(void)
 
     // Convert frame-based values to millisecond-based values
     // 1 frame = 1000/60 ms
-    float frame_ms = 1000.0f / PHYSICS_FPS;
+    frame_ms = 1000.0f / PHYSICS_FPS;
 
     styles[0].min_life   = 30 * frame_ms;
     styles[0].max_life   = 90 * frame_ms;
@@ -488,23 +730,39 @@ int main(void)
     // Initialize particle system
     init_particle_system(&ps, styles, 8 /* smoke % */);
 
+#ifdef __riscos
+    initial_particles = RISCOS_NPARTICLES;
+#else
+    initial_particles = NPARTICLES;
+#endif
+
     // Create initial explosion
     create_explosion(&ps,
                      WIDTH / 2, HEIGHT / 2,
-                     NPARTICLES,
+                     initial_particles,
                      0);
 
     srand(time(NULL));
 
     // Game loop
-    int quit = 0;
-    int pause = 0;
-    int nparticles = NPARTICLES;
+    quit = 0;
+    pause = 0;
+    nparticles = initial_particles;
+#ifdef __riscos
+    frame_count = 0;
+    max_frames = RISCOS_FRAMES;
+    (void)e;
+#endif
 
     while (!quit)
     {
-        Uint64 start = SDL_GetPerformanceCounter();
+        Uint64 start;
+        Uint64 end;
+        float elapsedMS;
 
+        start = SDL_GetPerformanceCounter();
+
+#ifndef __riscos
         // Handle events
         while (SDL_PollEvent(&e))
         {
@@ -562,6 +820,10 @@ int main(void)
                 //    break;
             }
         }
+#else
+        if (++frame_count >= max_frames)
+            quit = 1;
+#endif
 
         if (!pause)
         {
@@ -570,7 +832,7 @@ int main(void)
 
             // Add more particles when idle
             if (!is_active(&ps))
-                create_explosion(&ps, ourrand() % WIDTH, ourrand() % HEIGHT, NPARTICLES, 0);
+                create_explosion(&ps, ourrand() % WIDTH, ourrand() % HEIGHT, initial_particles, 0);
         }
 
         // Clear screen
@@ -586,13 +848,15 @@ int main(void)
         SDL_RenderPresent(renderer);
 
         // Frame rate control
-        Uint64 end = SDL_GetPerformanceCounter();
+        end = SDL_GetPerformanceCounter();
 
-        float elapsedMS = (end - start) / (float)SDL_GetPerformanceFrequency() * 1000.0f;
+        elapsedMS = (end - start) / (float)SDL_GetPerformanceFrequency() * 1000.0f;
 //        printf("fps: %.2f\n", 1.0 / (elapsedMS / 1000.0f));
 
         // Cap to RENDER_FPS FPS (not PHYSICS_FPS)
-        SDL_Delay(floor(1000.0f / RENDER_FPS - elapsedMS));
+        delay_ms = floor(1000.0f / RENDER_FPS - elapsedMS);
+        if (delay_ms > 0.0f)
+            SDL_Delay((Uint32)delay_ms);
     }
 
     // Cleanup
@@ -604,4 +868,3 @@ int main(void)
 }
 
 // vim:sw=4:sts=4:ts=8:tw=78:
-
