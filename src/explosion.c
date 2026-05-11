@@ -650,7 +650,7 @@ int main(int argc, char **argv)
     float             delay_ms;
 #ifdef __riscos
     int               frame_count;
-    int               max_frames;
+    int               max_frames = -1;
 #endif
 
     (void)argc;
@@ -661,6 +661,10 @@ int main(int argc, char **argv)
     {
         printf("Explosion RISC OS port test OK\n");
         return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "--limit-frames") == 0)
+    {
+        max_frames = RISCOS_FRAMES;
     }
 #endif
 
@@ -750,7 +754,6 @@ int main(int argc, char **argv)
     nparticles = initial_particles;
 #ifdef __riscos
     frame_count = 0;
-    max_frames = RISCOS_FRAMES;
     (void)e;
 #endif
 
@@ -821,7 +824,7 @@ int main(int argc, char **argv)
             }
         }
 #else
-        if (++frame_count >= max_frames)
+        if (++frame_count >= max_frames && max_frames != -1)
             quit = 1;
 #endif
 
